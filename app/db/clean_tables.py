@@ -5,6 +5,7 @@ set-based SQL: mark repeated IDs, fill the clean table, record rejected values.
 """
 from __future__ import annotations
 
+import re
 from typing import Sequence
 
 from psycopg import Connection, sql
@@ -15,6 +16,7 @@ from app.ids import is_id
 
 PG_TYPES = {"text": "text", "integer": "numeric", "decimal": "numeric", "date": "date", "boolean": "boolean"}
 DUPLICATE_ID_REJECTION = '[{"column": null, "value": null, "reason": "duplicate_id"}]'
+_VIEW_NAME = re.compile(r"a_[0-9a-f]{40}")
 
 
 def table_ident(job_id: str) -> sql.Identifier:
@@ -108,6 +110,62 @@ def read_rejected(conn: Connection, job_id: str, after: int, limit: int) -> list
     ).fetchall()
     return [(r["seq"], {"source_file": r["source_file"], "source_row": r["source_row"],
                         "column": r["column_name"], "value": r["value"], "reason": r["reason"]}) for r in rows]
+
+
+# --------------------------------------------------------------------------- active-version views (bonus)
+
+def view_ident(view_name: str) -> sql.Identifier:
+    if not _VIEW_NAME.fullmatch(view_name):
+        raise ValueError(f"not a view name: {view_name!r}")
+    return sql.Identifier("clean", view_name)
+
+
+def point_view(conn: Connection, view_name: str, job_id: str, version: int) -> None:
+    """Point the dataset's read view at a build. The view's columns are the same for every
+    version (the row itself is one jsonb value), so CREATE OR REPLACE always works, and it
+    switches readers in one step when the transaction commits."""
+    conn.execute(sql.SQL(
+        "CREATE OR REPLACE VIEW {view} AS SELECT t.seq, {version}::integer AS version, t.source_file, t.source_row,"
+        " to_jsonb(t) - 'seq' - 'raw_id' AS row FROM {table} t"
+    ).format(view=view_ident(view_name), version=sql.Literal(version), table=table_ident(job_id)))
+
+
+def read_view(conn: Connection, view_name: str, after: int, limit: int) -> list[tuple[int, int, dict]]:
+    """(seq, version, row) after `after`. One statement, so one snapshot: a page never mixes versions."""
+    rows = conn.execute(sql.SQL("SELECT seq, version, row FROM {view} WHERE seq > %s ORDER BY seq LIMIT %s")
+                        .format(view=view_ident(view_name)), (after, limit)).fetchall()
+    return [(r["seq"], r["version"], r["row"]) for r in rows]
+
+
+def lost_rows(conn: Connection, active_job: str, new_job: str) -> int:
+    """Rows loaded by the active build with no row at the same (source_file, source_row) in the
+    new build. Matched by position in the source file, not raw_id: a re-sent file gets new raw IDs."""
+    query = sql.SQL(
+        "SELECT count(*) AS lost FROM {active} a WHERE NOT EXISTS ("
+        " SELECT 1 FROM {new} n WHERE n.source_file = a.source_file AND n.source_row = a.source_row)"
+    ).format(active=table_ident(active_job), new=table_ident(new_job))
+    return conn.execute(query).fetchone()["lost"]
+
+
+_TOTALS = sql.SQL(
+    "(SELECT sum(a.{c}) FROM {active} a WHERE EXISTS ("
+    "   SELECT 1 FROM {new} n WHERE n.source_file = a.source_file AND n.source_row = a.source_row)) AS {before},"
+    " (SELECT sum(n.{c}) FROM {new} n WHERE EXISTS ("
+    "   SELECT 1 FROM {active} a WHERE a.source_file = n.source_file AND a.source_row = n.source_row)) AS {after}"
+)
+
+
+def totals(conn: Connection, active_job: str, new_job: str, meanings: Sequence[str]) -> dict[str, tuple]:
+    """Per meaning: (sum in the active build, sum in the new build), each over the rows that
+    both builds load (matched by source_file, source_row)."""
+    if not meanings:
+        return {}
+    active, new = table_ident(active_job), table_ident(new_job)
+    parts = [_TOTALS.format(c=sql.Identifier(m), active=active, new=new,
+                            before=sql.Identifier(f"before_{i}"), after=sql.Identifier(f"after_{i}"))
+             for i, m in enumerate(meanings)]
+    row = conn.execute(sql.SQL("SELECT ") + sql.SQL(", ").join(parts)).fetchone()
+    return {m: (row[f"before_{i}"], row[f"after_{i}"]) for i, m in enumerate(meanings)}
 
 
 def join_stats(conn: Connection, left_job: str, left_column: str, right_job: str, right_column: str) -> JoinStats:

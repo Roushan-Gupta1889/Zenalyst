@@ -14,9 +14,6 @@ from app.services import builds
 
 log = logging.getLogger(__name__)
 
-FAILED_MESSAGE = ("The build failed unexpectedly; readers still see the previous build, if any. "
-                  "Search the service logs for this job ID.")
-
 
 class BuildWorker:
     def __init__(self, db: Database, workers: int, grace_seconds: int):
@@ -33,7 +30,7 @@ class BuildWorker:
         except Exception:
             log.exception("build failed", extra={"fields": {"job_id": job_id}})
             with self._db.transaction() as conn:
-                build_jobs.mark_failed(conn, job_id, FAILED_MESSAGE)
+                build_jobs.mark_failed(conn, job_id, builds.BUILD_FAILED)
 
     def shutdown(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)

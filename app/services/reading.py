@@ -7,7 +7,7 @@ import json
 
 from psycopg import Connection
 
-from app.db import builds, clean_tables, raw_records, versions
+from app.db import activations, builds, clean_tables, raw_records, versions
 from app.db.pool import Database
 from app.db.versions import SavedVersion
 from app.domain.model import is_dataset_name
@@ -28,10 +28,14 @@ def require_version(conn: Connection, tenant: str, dataset: str, version: int) -
 
 
 def resolve_version(conn: Connection, tenant: str, dataset: str, version: int | None) -> SavedVersion:
-    """The version asked for, or by default the highest version with a completed build."""
+    """The version asked for; by default the active version if one was activated, otherwise the
+    highest version with a completed build."""
     if version is not None:
         return require_version(conn, tenant, dataset, version)
     require_dataset(conn, tenant, dataset)
+    active = activations.get(conn, tenant, dataset)
+    if active is not None:
+        return versions.get(conn, tenant, dataset, active.version)
     built = builds.latest_built_version(conn, tenant, dataset)
     if built is None:
         raise conflict("not_built", f"No version of dataset {dataset!r} has a completed build yet. "
@@ -88,6 +92,14 @@ def get_version(db: Database, tenant: str, dataset: str, version: int) -> dict:
 def rows(db: Database, tenant: str, dataset: str, version: int | None, limit: int, cursor: str | None) -> dict:
     after = decode_cursor(cursor)
     with db.transaction() as conn:
+        if version is None:
+            require_dataset(conn, tenant, dataset)
+            active = activations.get(conn, tenant, dataset)
+            if active is not None:  # read through the stable view: one statement, one version
+                items = clean_tables.read_view(conn, active.view_name, after, limit + 1)
+                read_version = items[0][1] if items else active.version
+                page, next_cursor = _page([(seq, row) for seq, _, row in items], limit)
+                return {"dataset": dataset, "version": read_version, "rows": page, "next_cursor": next_cursor}
         saved = resolve_version(conn, tenant, dataset, version)
         job_id = published_job(conn, tenant, dataset, saved.version)
         page, next_cursor = _page(clean_tables.read_rows(conn, job_id, after, limit + 1), limit)

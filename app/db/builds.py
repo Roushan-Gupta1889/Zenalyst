@@ -115,11 +115,13 @@ def fail_interrupted(conn: Connection) -> int:
 
 
 def take_expired_superseded(conn: Connection, grace_seconds: int) -> list[str]:
-    """Builds replaced more than `grace_seconds` ago whose tables can now be dropped."""
+    """Builds replaced more than `grace_seconds` ago whose tables can now be dropped (never one
+    an active-version view still reads)."""
     rows = conn.execute(
         "UPDATE build_jobs SET table_dropped_at = now() WHERE id IN ("
         " SELECT id FROM build_jobs WHERE table_dropped_at IS NULL"
-        " AND superseded_at < now() - make_interval(secs => %s) FOR UPDATE SKIP LOCKED) RETURNING id",
+        " AND superseded_at < now() - make_interval(secs => %s)"
+        " AND id NOT IN (SELECT job_id FROM active_versions) FOR UPDATE SKIP LOCKED) RETURNING id",
         (grace_seconds,),
     ).fetchall()
     return [r["id"] for r in rows]

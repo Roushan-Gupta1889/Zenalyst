@@ -6,16 +6,19 @@ import time
 
 from psycopg.types.json import Jsonb
 
-from app.db import builds, clean_tables, raw_records
+from app.db import activations, builds, clean_tables, raw_records
 from app.db.builds import Job
 from app.db.pool import Database
 from app.domain.rows import convert_row, id_key
-from app.errors import not_found
+from app.errors import conflict, not_found
 from app.ids import is_id
 from app.logging_setup import tenant_var
 from app.services.reading import require_version
 
 log = logging.getLogger(__name__)
+
+BUILD_FAILED = ("The build failed unexpectedly; readers still see the previous build, if any. "
+                "Search the service logs for this job ID.")
 
 
 def start(db: Database, submit, tenant: str, dataset: str, version: int) -> str:
@@ -24,6 +27,22 @@ def start(db: Database, submit, tenant: str, dataset: str, version: int) -> str:
         require_version(conn, tenant, dataset, version)
         job = builds.create(conn, tenant, dataset, version)
     submit(job.id)
+    return job.id
+
+
+def build_now(db: Database, tenant: str, dataset: str, version: int, grace_seconds: int) -> str:
+    """Build in the caller's thread (activation needs the result before it can switch).
+    Readers are untouched: the build goes to its own table like any other."""
+    with db.transaction() as conn:
+        job = builds.create(conn, tenant, dataset, version)
+    try:
+        run(db, job.id, grace_seconds)
+    except Exception:
+        log.exception("build failed", extra={"fields": {"job_id": job.id}})
+        with db.transaction() as conn:
+            builds.mark_failed(conn, job.id, BUILD_FAILED)
+        raise conflict("build_failed", f"Building version {version} failed (job {job.id}), so nothing was "
+                                       "switched; readers still see the active version.") from None
     return job.id
 
 
@@ -75,7 +94,17 @@ def _build(db: Database, job: Job) -> tuple[int, int, int]:
         if received != loaded + rejected:  # rule 11; raising rolls the whole build back
             raise RuntimeError(f"row counts don't add up: {received} received, {loaded} loaded, {rejected} rejected")
         builds.publish(conn, job, received, loaded, rejected)
+        _follow_if_active(conn, job)
     return received, loaded, rejected
+
+
+def _follow_if_active(conn, job: Job) -> None:
+    """If this version is the active one, point the dataset's read view at the new build in the
+    same transaction, so the view never refers to a table that cleanup will drop."""
+    active = activations.get(conn, job.tenant_id, job.dataset, for_update=True)
+    if active is not None and active.version == job.version:
+        clean_tables.point_view(conn, active.view_name, job.id, job.version)
+        activations.follow_job(conn, job.tenant_id, job.dataset, job.id)
 
 
 def drop_expired_tables(db: Database, grace_seconds: int) -> None:

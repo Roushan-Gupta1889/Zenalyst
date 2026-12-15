@@ -6,9 +6,9 @@ from typing import Annotated
 from fastapi import APIRouter, Query
 from pydantic import BaseModel
 
-from app.api.deps import Db, Tenant, Worker
+from app.api.deps import AppSettings, Db, Tenant, Worker
 from app.domain.model import Approval, Meaning, Suggestion
-from app.services import builds, joins, reading, suggestions
+from app.services import activation, builds, joins, reading, suggestions
 
 # Every route sits under the tenant path; the tenancy middleware has already checked the key.
 router = APIRouter(prefix="/v1/tenants/{tenant}")
@@ -85,6 +85,18 @@ def get_rows(dataset: str, tenant: Tenant, db: Db, version: int | None = None, l
 def get_rejected(dataset: str, version: int, tenant: Tenant, db: Db, limit: Limit = 100,
                  cursor: str | None = None) -> dict:
     return reading.rejected(db, tenant, dataset, version, limit, cursor)
+
+
+# --------------------------------------------------------------------------- active version (bonus)
+
+@router.post("/datasets/{dataset}/versions/{version}/activate")
+def activate_version(dataset: str, version: int, tenant: Tenant, db: Db, settings: AppSettings) -> dict:
+    return activation.activate(db, tenant, dataset, version, settings.superseded_grace_seconds)
+
+
+@router.post("/datasets/{dataset}/versions/{version}/rollback")
+def rollback_version(dataset: str, version: int, tenant: Tenant, db: Db) -> dict:
+    return activation.rollback(db, tenant, dataset, version)
 
 
 # --------------------------------------------------------------------------- joins
