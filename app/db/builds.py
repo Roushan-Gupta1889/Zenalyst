@@ -66,6 +66,10 @@ def mark_failed(conn: Connection, job_id: str, error: str) -> None:
 def publish(conn: Connection, job: Job, received: int, loaded: int, rejected: int) -> None:
     """Point readers of the version at this build and record its counts. Runs in the same
     transaction that filled the clean table, so readers switch only when everything is there."""
+    # Two builds of one version can finish together. Without this lock both could see no published
+    # build yet, and the first one's table would never be marked superseded (it would leak).
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s), hashtext(%s))",
+                 (job.tenant_id, f"{job.dataset}#{job.version}"))
     previous = conn.execute(
         "SELECT job_id FROM published_builds WHERE tenant_id = %s AND dataset = %s AND version = %s FOR UPDATE",
         (job.tenant_id, job.dataset, job.version),
