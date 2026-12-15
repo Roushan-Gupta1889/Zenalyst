@@ -1,0 +1,11 @@
+[project]
+name = "schoolsync"
+version = "0.1.0"
+description = "SchoolSync schema registry and clean-table service"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+# tests/public runs separately, against a running service (see `make test`).
+testpaths = ["tests/unit", "tests/db"]
+pythonpath = ["."]
+addopts = "-ra"
