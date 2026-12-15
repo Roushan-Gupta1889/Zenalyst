@@ -53,7 +53,7 @@ run against `TEST_DATABASE_URL`; public tests (`tests/public`) run against the r
 | Tests | `make test` = unit + DB + public | done |
 | Errors and logs | problem+json everywhere; JSON logs with `request_id` and `tenant` (`app/logging_setup.py`); `X-Request-ID` echoed; no stack traces in responses | done |
 | Setup | `make setup migrate seed run`; settings from env / `.env`; no Docker | done |
-| Documentation | README, ADR, PR description | not started |
+| Documentation | `README.md`, `docs/ADR.md` (one page), `docs/OPENAPI_NOTES.md`; PR description on the pull request | done |
 
 ## 06 · Bonus: switch versions without downtime
 
