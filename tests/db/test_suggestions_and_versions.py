@@ -95,6 +95,15 @@ def test_change_types_and_changes_that_need_a_person(gv, make_dataset):
         "first_version", "column_removed", "type_widened"]
 
 
+def test_rename_that_loosens_a_constraint_needs_a_person(gv, make_dataset):
+    ds = make_dataset(gv.tenant, [{"Code": "S1", "Score": "5", "Marks": "5"}])
+    gv.suggest(ds, [col("Code", "student_id", pid=True), col("Marks", "marks", "integer")])
+    clean_rename = gv.suggest(ds, [col("Code", "student_id", pid=True), col("Score", "marks", "integer")])
+    assert clean_rename["decision"] == "approved" and clean_rename["change_type"] == "column_renamed"
+    loosened = gv.suggest(ds, [col("Code", "student_id", pid=True), col("Marks", "marks", "integer", empty=True)])
+    assert loosened["decision"] == "needs_review" and loosened["change_type"] == "other"
+
+
 def test_versions_can_never_be_changed(gv, make_dataset, db):
     ds = make_dataset(gv.tenant, [{"A": "1"}])
     gv.suggest(ds, [col("A", "student_id", pid=True)])

@@ -34,14 +34,21 @@ def _is_widening(old: dict[str, Any], new: dict[str, Any]) -> bool:
 
 
 def _renamed(old: dict[str, dict], new: dict[str, dict]) -> dict[str, str] | None:
-    """{old name: new name} when exactly one column was removed and one added with the same
-    meaning and type; otherwise None."""
+    """{old name: new name} when exactly one column was removed and one added that is identical
+    apart from its name; otherwise None.
+
+    The spec requires the same meaning and type. We also require the same format, emptiness
+    rules and ID role: a rename that quietly changes a constraint is `other`, so a person sees it.
+    """
     removed, added = old.keys() - new.keys(), new.keys() - old.keys()
     if len(removed) != 1 or len(added) != 1:
         return None
     (was,), (now,) = removed, added
-    same = all(old[was][k] == new[now][k] for k in ("meaning", "type"))
-    return {was: now} if same else None
+    return {was: now} if _without_name(old[was]) == _without_name(new[now]) else None
+
+
+def _without_name(design: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in design.items() if k != "source_name"}
 
 
 def classify_change(previous: Sequence[Column] | None, current: Sequence[Column]) -> ChangeType | None:

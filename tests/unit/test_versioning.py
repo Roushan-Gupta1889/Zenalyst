@@ -1,3 +1,4 @@
+import pytest
 from factories import col
 
 from app.domain.versioning import ChangeType, classify_change, needs_person, same_design
@@ -62,6 +63,23 @@ def test_renaming_an_id_column_keeps_the_id():
 def test_rename_with_a_different_type_is_other():
     new = [col("Code", "student_id", pid=True), col("Score", "marks", "decimal")]
     assert change(BASE, new) == (ChangeType.OTHER, True)
+
+
+@pytest.mark.parametrize("renamed", [
+    col("When", "date", "date", format="MM/DD/YYYY"),  # format changed
+    col("When", "date", "date", format="DD/MM/YYYY", empty=True),  # can_be_empty changed
+    col("When", "date", "date", format="DD/MM/YYYY", empty_values=["NA"]),  # empty_values changed
+    col("When", "date", "date", format="DD/MM/YYYY", pid=True),  # became part of the ID
+])
+def test_rename_that_also_changes_a_constraint_is_other(renamed):
+    old = [col("Code", "student_id", pid=True), col("Date", "date", "date", format="DD/MM/YYYY")]
+    assert change(old, [old[0], renamed]) == (ChangeType.OTHER, True)
+
+
+def test_rename_identical_apart_from_the_name_is_a_rename():
+    old = [col("Code", "student_id", pid=True), col("Date", "date", "date", format="DD/MM/YYYY")]
+    new = [old[0], col("When", "date", "date", format="DD/MM/YYYY")]
+    assert change(old, new) == (ChangeType.COLUMN_RENAMED, False)
 
 
 def test_added_and_removed_together_is_other():
