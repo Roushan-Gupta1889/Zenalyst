@@ -20,7 +20,8 @@ make seed                     # load the term 1 raw rows (~371,000)
 make run                      # API on http://localhost:8000
 ```
 
-Settings come from environment variables; `.env` is read if present and is never committed.
+Settings come from environment variables. `.env` (never committed) only fills in what the environment doesn't set,
+so `DATABASE_URL=... make test` always uses the URL you pass.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -53,6 +54,22 @@ curl -s $API/jobs/<job_id> -H "$KEY"                                  # status a
 curl -s "$API/datasets/exam_marks/rows?version=1&limit=3" -H "$KEY"   # typed clean rows
 ```
 
+### Switch versions without downtime (the bonus)
+
+Each dataset has one stable place readers use when they don't ask for a version: the **active** version.
+
+```bash
+curl -s -X POST $API/datasets/exam_marks/versions/1/activate -H "$KEY"   # builds v1 if needed, then switches
+make seed-term2   # term 2 marks include 78.5; then approve the term 2 suggestion (type_widened) as version 2
+curl -s -X POST $API/datasets/exam_marks/versions/2/activate -H "$KEY"   # builds v2 aside, checks it, switches
+curl -s "$API/datasets/exam_marks/rows?limit=3" -H "$KEY"                # now version 2
+curl -s -X POST $API/datasets/exam_marks/versions/2/rollback -H "$KEY"   # back to version 1, in one step
+```
+
+Activation is refused (409) if any row the active version loads would be lost, or if the total of any integer or
+decimal column both versions share would change. Readers keep seeing the active version until the switch, which
+happens in one transaction; no read ever mixes versions.
+
 ## Test it
 
 ```bash
@@ -70,20 +87,21 @@ recreate the database and run `make migrate seed`.
 
 ```
 app/
-  domain/      the rules as plain functions: casting, checks, change types, decisions, row conversion, joins
+  domain/      the rules as plain functions: casting, checks, change types, decisions, row conversion, joins, activation
   db/          plain SQL (psycopg 3); one module per table group
-  services/    use cases: suggestions, reading, builds, joins; each owns its transactions
-  api/         HTTP only: routes.py, and deps.py, the one place a request's school group is decided
+  services/    use cases: suggestions, reading, builds, joins, activation; each owns its transactions
+  api/         HTTP only: tenancy.py (the one place a request's school group is decided), routes.py, deps.py
   worker.py    in-process build worker; job state lives in PostgreSQL
   main.py      app factory, request-ID middleware, JSON logs
-migrations/    Alembic, plain SQL
+migrations/    Alembic, plain SQL (0001 schema, 0002 active versions)
+scripts/       with_env.py (.env under the environment, for make), public_tests.py
 tests/         unit/ (no database), db/ (real PostgreSQL), public/ (given, unchanged)
 docs/          ADR.md (design decisions), REQUIREMENTS.md (each rule in the brief → code → tests), OPENAPI_NOTES.md
 ```
 
-A request flows: `api/deps.py` resolves the school group from `X-Api-Key` (401 if missing or unknown, 404 if it's
-another group's path) → a handler in `api/routes.py` → a function in `services/` → rules from `domain/` and SQL from
-`db/`. Errors are `application/problem+json`; every log line is JSON with `request_id` and `tenant`, and every
+A request flows: the tenancy middleware (`api/tenancy.py`) resolves the school group from `X-Api-Key` before
+anything else (401 if missing or unknown, 404 if it's another group's path, even for a malformed request) → a
+handler in `api/routes.py` → a function in `services/` → rules from `domain/` and SQL from `db/`. Errors are `application/problem+json`; every log line is JSON with `request_id` and `tenant`, and every
 response carries `X-Request-ID`.
 
 Design choices and what was decided against are in [`docs/ADR.md`](docs/ADR.md).

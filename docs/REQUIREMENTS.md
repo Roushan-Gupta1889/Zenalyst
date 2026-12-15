@@ -16,7 +16,7 @@ run against `TEST_DATABASE_URL`; public tests (`tests/public`) run against the r
 | `GET /datasets/{d}/rows` | `services/reading.py::rows` | `test_clean_rows_are_typed`, `test_rows_page_with_an_opaque_cursor` | done |
 | `GET /datasets/{d}/rejected` | `services/reading.py::rejected` | `test_every_row_is_counted_and_every_bad_value_listed` | done |
 | `POST /joins/check` | `services/joins.py`, `db/clean_tables.py::join_stats` | `test_*join*` | done |
-| `POST .../activate`, `.../rollback` (bonus) | | | not started |
+| `POST .../activate`, `.../rollback` (bonus) | `services/activation.py` | `tests/db/test_activation.py`, `test_activation_concurrency.py` | done |
 
 ## 04 · The rules
 
@@ -30,15 +30,15 @@ run against `TEST_DATABASE_URL`; public tests (`tests/public`) run against the r
 | 6 | Always report the numbers and rows | `domain/checks.py::CheckResult` (`checked`, `failed`, `failure_rate`, `sample_rows`) | unit `test_sample_rows_are_the_ten_lowest`, `test_result_shape_matches_the_api` | done |
 | 7 | Versions 1, 2, 3…, never changed | `services/suggestions.py::_next_version`, `db/versions.py::lock_dataset`, trigger in `migrations/versions/0001_initial_schema.py` | DB `test_versions_can_never_be_changed` | done |
 | 8 | Same design twice: no new version | `domain/versioning.py::classify_change` (None = identical) | unit `test_identical_design_is_no_change…`; DB `test_same_design_twice…`; public | done |
-| 9 | Each version says what changed | `domain/versioning.py::classify_change` | unit `tests/unit/test_versioning.py`; public `test_version_change_types` | done |
+| 9 | Each version says what changed | `domain/versioning.py::classify_change` (a rename must be identical apart from its name, else `other`) | unit `tests/unit/test_versioning.py` (incl. `test_rename_that_also_changes_a_constraint_is_other`); DB `test_rename_that_loosens_a_constraint_needs_a_person`; public `test_version_change_types` | done |
 | 10 | Removing a required column or changing the ID needs a person | `domain/versioning.py::needs_person` | unit `test_removing_a_column_that_cant_be_empty…`, `test_changing_the_id…`; public term 2 | done |
 | 11 | received = loaded + rejected | `domain/rows.py::convert_row`, `db/clean_tables.py::finish_build`, check in `services/builds.py::_build` | DB `test_every_row_is_counted…`; public `test_gv_attendance_build_counts_every_row` | done |
-| 12 | Building twice doesn't duplicate | one table per build + `db/builds.py::publish` | DB `test_building_twice_replaces…`; public `test_build_twice_does_not_duplicate` | done |
+| 12 | Building twice doesn't duplicate | one table per build + `db/builds.py::publish` (per-version lock, so concurrent builds can't leak a table) | DB `test_building_twice_replaces…`, `test_concurrent_publishes_supersede_instead_of_leaking`; public `test_build_twice_does_not_duplicate` | done |
 | 13 | Versions' clean tables side by side | `clean.b_<job id>` per build, `published_builds` per version | DB `test_versions_are_readable_side_by_side` | done |
 | 14 | Green Valley attendance (250,000 rows) under 60 s | COPY + set-based SQL (`services/builds.py`, `db/clean_tables.py`) | public `test_gv_attendance_build_counts_every_row` (measured **≈ 4–5 s** on a laptop) | done |
 | 15 | Joins decided from the data, not names | `db/clean_tables.py::join_stats` | DB `test_join_errors` (joins `subject` to `student_id` by data) | done |
 | 16 | A join that double-counts is never safe | `domain/joins.py::assess_join` | unit `test_double_counting_is_never_safe`; public `test_gv_marks_to_students_would_double_count` | done |
-| 17 | Another group's data is 404, never 403 | `api/deps.py::resolve_tenant` (router-level dependency in `api/routes.py`) | DB `tests/db/test_isolation_and_safety.py`; public `test_other_school_groups_data_is_404` | done |
+| 17 | Another group's data is 404, never 403 | `api/tenancy.py::authorize`, run as middleware before routing and validation | unit `test_tenancy.py`; DB `tests/db/test_isolation_and_safety.py` (incl. `test_key_and_tenant_are_checked_before_the_request_is_validated`); public `test_other_school_groups_data_is_404` | done |
 | 18 | Errors are `application/problem+json`, actionable | `app/errors.py` | DB `test_invalid_suggestions_are_422_problems`, `test_unknown_routes_are_problems_too` | done |
 
 ## 05 · Engineering standards
@@ -49,12 +49,19 @@ run against `TEST_DATABASE_URL`; public tests (`tests/public`) run against the r
 | Database | Alembic migration in plain SQL, works on an empty DB (DB tests migrate from empty each run). Saving a version is one transaction under a per-dataset lock. Builds fill a new table inside one transaction and switch `published_builds` in the same transaction | done |
 | Names from client data | Source names only as bound parameters; identifiers only from job IDs and the fixed `meaning` list, via `sql.Identifier`; NUL refused. Tests: DB `test_hostile_column_names_do_no_harm`, `test_hostile_dataset_names_in_paths_find_nothing`, `test_nul_characters_…` | done |
 | Speed | COPY into staging, then `INSERT … SELECT`; primary key on `seq` for paging | done |
-| Keeping groups apart | One dependency, applied to the whole tenant router; every query filters by tenant | done |
+| Keeping groups apart | One middleware (`api/tenancy.py`) for every `/v1/tenants/{tenant}` path; every query filters by tenant | done |
 | Tests | `make test` = unit + DB + public | done |
 | Errors and logs | problem+json everywhere; JSON logs with `request_id` and `tenant` (`app/logging_setup.py`); `X-Request-ID` echoed; no stack traces in responses | done |
-| Setup | `make setup migrate seed run`; settings from env / `.env`; no Docker | done |
+| Setup | `make setup migrate seed run`; settings from the environment, `.env` only fills gaps (`scripts/with_env.py`, unit `test_env_file.py`); no Docker | done |
 | Documentation | `README.md`, `docs/ADR.md` (one page), `docs/OPENAPI_NOTES.md`; PR description on the pull request | done |
 
 ## 06 · Bonus: switch versions without downtime
 
-Not started.
+| # | Requirement | Code | Tests | Status |
+|---|---|---|---|---|
+| 1 | One stable read place per dataset; `activate` builds the version if needed while readers stay on the old one | `migrations/versions/0002_active_versions.py`, `domain/activation.py::view_name`, `services/activation.py::activate`, `services/builds.py::build_now` | DB `test_activate_builds_when_needed_and_readers_follow_the_active_version` | done |
+| 2 | The switch is atomic; no reader sees a mix or a half-built table | `db/clean_tables.py::point_view` (`CREATE OR REPLACE VIEW` in the activation transaction), `read_view` (one statement per page) | DB `test_reads_never_fail_or_mix_versions_during_activate_and_rollback` (4 readers, real server) | done |
+| 3 | Refused if rows would be lost or totals would change | `db/clean_tables.py::lost_rows`, `totals`; `domain/activation.py::refusal_reasons` | unit `test_activation_rules.py`; DB `test_activation_is_refused_when_rows_would_be_lost`, `…when_a_total_would_change`, `test_widening_integers_to_decimals_keeps_totals_and_activates` | done |
+| 4 | `rollback` switches back just as safely | `services/activation.py::rollback` (activation history as a stack) | DB `test_rollback`, concurrency test | done |
+| – | Reads default to the active version | `services/reading.py::rows`, `resolve_version` (also used by joins) | DB `test_activate_builds_when_needed…`, `test_joins_default_to_the_active_version` | done |
+| – | Rebuilding the active version keeps readers on it | `services/builds.py::_follow_if_active`; cleanup skips tables a view reads | DB `test_rebuilding_the_active_version_keeps_readers_on_it` | done |

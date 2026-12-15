@@ -18,3 +18,9 @@ The service implements the spec as given; these are changes I'd propose, not one
 7. **State the range of `integer`.** The casting rules allow any number of digits. I store integers as `numeric` so
    none overflow; if dashboards need `bigint`, the spec should say values outside it fail to convert.
 8. **Add `required` to `sample_rows` items** (`source_file`, `source_row`), like every other object in the spec.
+9. **Return the activation checks.** A refused activation is a 409 with the reasons in `detail`; a structured
+   `checks` field (rows lost, each total before and after) would let a UI show exactly what would change.
+10. **Define "the one active before it" for rollback.** I treat activations as a stack: rolling back twice goes back
+    two activations. The spec could also mean only one step of undo.
+11. **Let a cursor pin its version.** A cursor from the default (active) read pages through whatever is active at
+    each request; carrying the version in the cursor would keep a multi-page read on one version across a switch.
