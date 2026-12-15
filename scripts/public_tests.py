@@ -30,7 +30,7 @@ def main() -> int:
     if not service_is_up():
         port = str(urlparse(BASE_URL).port or 8000)
         log_file = open(ROOT / "public-tests-server.log", "w")
-        print(f"No service on {BASE_URL}; starting one (logs in public-tests-server.log)")
+        print(f"No service on {BASE_URL}; starting one (logs in public-tests-server.log)", flush=True)
         server = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "app.main:create_app", "--factory", "--port", port, "--no-access-log"],
             cwd=ROOT, stdout=log_file, stderr=subprocess.STDOUT)

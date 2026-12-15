@@ -10,11 +10,12 @@ from psycopg import Connection
 from app.db import builds, clean_tables, raw_records, versions
 from app.db.pool import Database
 from app.db.versions import SavedVersion
+from app.domain.model import is_dataset_name
 from app.errors import conflict, invalid, not_found
 
 
 def require_dataset(conn: Connection, tenant: str, dataset: str) -> None:
-    if not raw_records.dataset_exists(conn, tenant, dataset):
+    if not is_dataset_name(dataset) or not raw_records.dataset_exists(conn, tenant, dataset):
         raise not_found(f"There are no raw rows for dataset {dataset!r}.")
 
 

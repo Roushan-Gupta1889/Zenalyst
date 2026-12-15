@@ -1,7 +1,6 @@
 """Checking suggestions, a person's approval, and saving versions."""
 from __future__ import annotations
 
-import uuid
 from dataclasses import replace
 
 from psycopg import Connection
@@ -16,12 +15,13 @@ from app.domain.decision import Decision, decide, failed_data_checks
 from app.domain.model import Approval, Column, Suggestion, apply_overrides
 from app.domain.versioning import ChangeType, classify_change, needs_person
 from app.errors import conflict, describe_validation_errors, invalid, not_found
+from app.ids import is_id, new_id
+from app.services.reading import require_dataset
 
 
 def _check(db: Database, tenant: str, dataset: str, columns: list[Column]) -> list[CheckResult]:
     with db.transaction() as conn:
-        if not raw_records.dataset_exists(conn, tenant, dataset):
-            raise not_found(f"There are no raw rows for dataset {dataset!r}.")
+        require_dataset(conn, tenant, dataset)
         table = raw_records.load_table(conn, tenant, dataset, [c.source_name for c in columns])
     return run_checks(columns, table)
 
@@ -52,7 +52,7 @@ def submit(db: Database, tenant: str, suggestion: Suggestion) -> dict:
     checks = _check(db, tenant, suggestion.dataset, columns)
     with db.transaction() as conn:  # saving a version is one transaction
         latest, change, decision = _evaluate(conn, tenant, suggestion.dataset, columns, checks)
-        stored = StoredSuggestion(id=uuid.uuid4().hex, dataset=suggestion.dataset, columns=columns,
+        stored = StoredSuggestion(id=new_id(), dataset=suggestion.dataset, columns=columns,
                                   decision=decision.value, version=None,
                                   change_type=change.value if change else None,
                                   checks=[c.to_dict() for c in checks])
@@ -67,12 +67,18 @@ def submit(db: Database, tenant: str, suggestion: Suggestion) -> dict:
     return stored.to_result()
 
 
-def get(db: Database, tenant: str, suggestion_id: str) -> dict:
-    with db.transaction() as conn:
-        stored = suggestions.get(conn, tenant, suggestion_id)
+def _load(db: Database, tenant: str, suggestion_id: str) -> StoredSuggestion:
+    stored = None
+    if is_id(suggestion_id):
+        with db.transaction() as conn:
+            stored = suggestions.get(conn, tenant, suggestion_id)
     if stored is None:
         raise not_found("No such suggestion.")
-    return stored.to_result()
+    return stored
+
+
+def get(db: Database, tenant: str, suggestion_id: str) -> dict:
+    return _load(db, tenant, suggestion_id).to_result()
 
 
 def _refuse_if_approved(stored: StoredSuggestion) -> None:
@@ -81,10 +87,7 @@ def _refuse_if_approved(stored: StoredSuggestion) -> None:
 
 
 def approve(db: Database, tenant: str, suggestion_id: str, approval: Approval) -> dict:
-    with db.transaction() as conn:
-        stored = suggestions.get(conn, tenant, suggestion_id)
-    if stored is None:
-        raise not_found("No such suggestion.")
+    stored = _load(db, tenant, suggestion_id)
     _refuse_if_approved(stored)
 
     try:

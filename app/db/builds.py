@@ -1,10 +1,11 @@
 """Build jobs, and which build of each version readers see (`published_builds`)."""
 from __future__ import annotations
 
-import uuid
 from dataclasses import dataclass
 
 from psycopg import Connection
+
+from app.ids import new_id
 
 
 @dataclass(frozen=True)
@@ -34,7 +35,7 @@ def _from_row(row: dict | None) -> Job | None:
 
 
 def create(conn: Connection, tenant: str, dataset: str, version: int) -> Job:
-    job_id = uuid.uuid4().hex  # also names the clean table, so it must stay [0-9a-f]
+    job_id = new_id()
     row = conn.execute(
         f"INSERT INTO build_jobs (id, tenant_id, dataset, version, status) VALUES (%s, %s, %s, %s, 'queued')"
         f" RETURNING {_COLUMNS}",

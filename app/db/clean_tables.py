@@ -5,21 +5,20 @@ set-based SQL: mark repeated IDs, fill the clean table, record rejected values.
 """
 from __future__ import annotations
 
-import re
 from typing import Sequence
 
 from psycopg import Connection, sql
 
 from app.domain.joins import JoinStats
 from app.domain.model import Column
+from app.ids import is_id
 
 PG_TYPES = {"text": "text", "integer": "numeric", "decimal": "numeric", "date": "date", "boolean": "boolean"}
-_JOB_ID = re.compile(r"[0-9a-f]{32}")
 DUPLICATE_ID_REJECTION = '[{"column": null, "value": null, "reason": "duplicate_id"}]'
 
 
 def table_ident(job_id: str) -> sql.Identifier:
-    if not _JOB_ID.fullmatch(job_id):  # defence in depth: job IDs are ours, but never trust a name
+    if not is_id(job_id):  # defence in depth: job IDs are ours, but never trust a name
         raise ValueError(f"not a job id: {job_id!r}")
     return sql.Identifier("clean", f"b_{job_id}")
 

@@ -11,6 +11,7 @@ from app.db.builds import Job
 from app.db.pool import Database
 from app.domain.rows import convert_row, id_key
 from app.errors import not_found
+from app.ids import is_id
 from app.logging_setup import tenant_var
 from app.services.reading import require_version
 
@@ -27,6 +28,8 @@ def start(db: Database, submit, tenant: str, dataset: str, version: int) -> str:
 
 
 def get_job(db: Database, tenant: str, job_id: str) -> dict:
+    if not is_id(job_id):
+        raise not_found("No such job.")
     with db.transaction() as conn:
         job = builds.get(conn, tenant, job_id)
     if job is None:
