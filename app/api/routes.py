@@ -3,15 +3,15 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Query
 from pydantic import BaseModel
 
-from app.api.deps import Db, Tenant, Worker, resolve_tenant
+from app.api.deps import Db, Tenant, Worker
 from app.domain.model import Approval, Meaning, Suggestion
 from app.services import builds, joins, reading, suggestions
 
-# Every route below sits under the tenant path and runs `resolve_tenant` first.
-router = APIRouter(prefix="/v1/tenants/{tenant}", dependencies=[Depends(resolve_tenant)])
+# Every route sits under the tenant path; the tenancy middleware has already checked the key.
+router = APIRouter(prefix="/v1/tenants/{tenant}")
 
 Limit = Annotated[int, Query(ge=1, le=1000)]
 

@@ -11,6 +11,30 @@ def test_missing_or_unknown_key_is_401(client):
         assert r.status_code == 401 and r.headers["content-type"].startswith(PROBLEM)
 
 
+INVALID_REQUESTS = [
+    ("POST", "/suggestions", {"json": {"columns": []}}),
+    ("POST", "/suggestions", {"content": b"{not json", "headers": {"Content-Type": "application/json"}}),
+    ("GET", "/datasets/students/rows?limit=9999", {}),
+    ("GET", "/datasets/students/rejected", {}),  # required `version` missing
+    ("POST", "/datasets/students/builds", {"json": {"version": "seven"}}),
+    ("POST", "/datasets/students/versions/x/activate", {}),
+]
+
+
+@pytest.mark.parametrize("method, path, extra", INVALID_REQUESTS)
+@pytest.mark.parametrize("key, status", [(None, 401), ("not-a-key", 401), ("sunrise", 404)])
+def test_key_and_tenant_are_checked_before_the_request_is_validated(client, method, path, extra, key, status):
+    headers = dict(extra.get("headers", {}))
+    if key == "sunrise":
+        headers["X-Api-Key"] = Api(client, SR).headers["X-Api-Key"]  # a real key, for another group
+    elif key:
+        headers["X-Api-Key"] = key
+    kwargs = {k: v for k, v in extra.items() if k != "headers"}
+    r = client.request(method, f"/v1/tenants/{GV}{path}", headers=headers, **kwargs)
+    assert r.status_code == status, r.text
+    assert r.headers["content-type"].startswith(PROBLEM) and "x-request-id" in r.headers
+
+
 def test_another_groups_paths_are_404_for_everything(client, sr, make_dataset):
     ds = make_dataset(SR, [{"Code": "A1"}])
     res = sr.suggest(ds, [col("Code", "student_id", pid=True)])

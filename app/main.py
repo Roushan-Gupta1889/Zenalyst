@@ -12,6 +12,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 
 from app.api.routes import router
+from app.api.tenancy import install_tenancy
 from app.config import Settings, get_settings
 from app.db.pool import Database
 from app.errors import install_error_handlers, problem_response
@@ -38,6 +39,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db.open()
         fail_interrupted(db)
         app.state.db = db
+        app.state.settings = settings
         app.state.worker = BuildWorker(db, settings.build_workers, settings.superseded_grace_seconds)
         app.state.api_keys = load_api_keys(settings.tenants_file)
         log.info("service started")
@@ -47,6 +49,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="SchoolSync schema registry and clean-table service", version="1.0.0", lifespan=lifespan)
     install_error_handlers(app)
+    install_tenancy(app)  # added first, so it runs inside request_context (which gives it a request ID)
 
     @app.middleware("http")
     async def request_context(request: Request, call_next):
