@@ -38,7 +38,7 @@ def problem_response(status: int, code: str, title: str, detail: str, **extra: A
     return JSONResponse(body, status_code=status, media_type=PROBLEM_JSON)
 
 
-def _describe(errors: list[dict]) -> str:
+def describe_validation_errors(errors: list[dict]) -> str:
     """Turn pydantic errors into one readable sentence, e.g. "columns.0.type: Input should be 'text', ..."."""
     parts = []
     for e in errors[:5]:
@@ -55,7 +55,7 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, exc: RequestValidationError) -> JSONResponse:
-        return problem_response(422, "invalid_request", "Invalid request", _describe(list(exc.errors())))
+        return problem_response(422, "invalid_request", "Invalid request", describe_validation_errors(list(exc.errors())))
 
     @app.exception_handler(StarletteHTTPException)
     async def _http(_: Request, exc: StarletteHTTPException) -> JSONResponse:

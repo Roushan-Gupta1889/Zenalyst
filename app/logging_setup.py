@@ -34,7 +34,9 @@ def setup_logging(level: str) -> None:
     root.handlers = [handler]
     root.setLevel(level.upper())
     # Route uvicorn's own loggers through the same JSON handler.
-    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+    for name in ("uvicorn", "uvicorn.error"):
         logger = logging.getLogger(name)
         logger.handlers = []
         logger.propagate = True
+    # The request middleware already logs every request, with its request ID and tenant.
+    logging.getLogger("uvicorn.access").disabled = True
