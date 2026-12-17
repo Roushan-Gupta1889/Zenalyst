@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     build_workers: int = 2
     db_pool_size: int = 10
+    db_connect_timeout_seconds: float = 10
     # Superseded clean tables are dropped only after this long, so a reader that has just
     # looked up the old table can still finish reading it.
     superseded_grace_seconds: int = 600

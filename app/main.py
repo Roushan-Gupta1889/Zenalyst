@@ -36,7 +36,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         db = Database(settings.database_url, settings.db_pool_size)
-        db.open()
+        db.open(settings.db_connect_timeout_seconds)
         fail_interrupted(db)
         app.state.db = db
         app.state.settings = settings
