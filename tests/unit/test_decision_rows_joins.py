@@ -2,10 +2,10 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
-from factories import col
+from factories import col, table
 from pydantic import ValidationError
 
-from app.domain.checks import Check, CheckResult
+from app.domain.checks import Check, CheckResult, run_checks
 from app.domain.decision import Decision, decide, failed_data_checks
 from app.domain.joins import JoinStats, assess_join
 from app.domain.model import Approval, Suggestion, apply_overrides
@@ -106,6 +106,16 @@ def test_every_bad_value_in_a_row_is_recorded_as_received():
 def test_missing_value_in_a_required_column_is_rejected():
     _, rejected = convert_row(COLS, ["1", None, None, "Y"])
     assert [(r.column, r.value, r.reason) for r in rejected] == [("Date", None, "empty_not_allowed")]
+
+
+def test_the_check_and_the_build_agree_on_what_is_empty():
+    values = [None, "", "   ", "AB", " AB ", "ab", "0", "x"]
+    column = col("S", "remarks", empty=False, empty_values=["AB"])
+    not_empty = next(r for r in run_checks([column], table([{"S": v} if v is not None else {} for v in values]))
+                     if r.check is Check.NOT_EMPTY)
+    flagged_by_check = [r.source_row for r in not_empty.sample_rows]
+    rejected_by_build = [i for i, v in enumerate(values, 1) if convert_row([column], [v])[1]]
+    assert flagged_by_check == rejected_by_build == [1, 2, 3, 4, 5]
 
 
 def test_id_key_uses_trimmed_id_values_only():

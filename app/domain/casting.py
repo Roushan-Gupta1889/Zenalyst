@@ -56,10 +56,16 @@ def clean(raw: str | None) -> str | None:
     return None if raw is None else raw.strip(WHITESPACE)
 
 
-def is_empty(value: str | None, empty_values: Collection[str] = ()) -> bool:
-    """Empty: missing, only whitespace, or (after trimming) one of the column's empty_values."""
-    value = clean(value)
-    return not value or value in empty_values
+def non_empty(raw: str | None, empty_values: Collection[str] = ()) -> str | None:
+    """The trimmed value, or None when it counts as empty: missing, only whitespace, or (after
+    trimming) one of the column's empty_values. The one definition of "empty", used by the
+    checks and the builds alike."""
+    value = clean(raw)
+    return value if value and value not in empty_values else None
+
+
+def is_empty(raw: str | None, empty_values: Collection[str] = ()) -> bool:
+    return non_empty(raw, empty_values) is None
 
 
 def parse_date(value: str, fmt: str) -> date | None:

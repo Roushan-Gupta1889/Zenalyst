@@ -9,7 +9,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Mapping, Sequence
 
-from app.domain.casting import INVALID, cast, clean, has_leading_zero, is_ambiguous_date, parse_date, SWAPPED_FORMAT
+from app.domain.casting import (INVALID, SWAPPED_FORMAT, cast, has_leading_zero, is_ambiguous_date, non_empty,
+                                parse_date)
 from app.domain.model import Column, ColumnType, NUMERIC_TYPES
 
 SAMPLE_LIMIT = 10
@@ -96,8 +97,8 @@ def _non_empty(col: Column, table: RawTable) -> list[tuple[int, str]]:
     """(row position, trimmed value) for every non-empty value of the column."""
     out = []
     for i, raw in enumerate(table.column(col.source_name)):
-        value = clean(raw)
-        if value and value not in col.empty_values:
+        value = non_empty(raw, col.empty_values)
+        if value is not None:
             out.append((i, value))
     return out
 
@@ -166,9 +167,8 @@ def _id_values(columns: Sequence[Column], table: RawTable) -> list[tuple[str, ..
     per_column = [table.column(c.source_name) for c in id_cols]
     ids: list[tuple[str, ...] | None] = []
     for i in range(len(table.rows)):
-        parts = tuple(clean(values[i]) or "" for values in per_column)
-        empty = any(not p or p in c.empty_values for p, c in zip(parts, id_cols))
-        ids.append(None if empty else parts)
+        parts = tuple(non_empty(values[i], c.empty_values) for values, c in zip(per_column, id_cols))
+        ids.append(None if None in parts else parts)
     return ids
 
 

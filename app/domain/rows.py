@@ -9,7 +9,7 @@ import json
 from dataclasses import dataclass
 from typing import Sequence
 
-from app.domain.casting import INVALID, cast, clean
+from app.domain.casting import INVALID, cast, clean, non_empty
 from app.domain.model import Column
 
 CANNOT_CONVERT = "cannot_convert"
@@ -36,8 +36,8 @@ def convert_row(columns: Sequence[Column], raw_values: Sequence[str | None]) -> 
     typed: list[object] = []
     rejections: list[Rejection] = []
     for col, raw in zip(columns, raw_values):
-        value = clean(raw)
-        if not value or value in col.empty_values:
+        value = non_empty(raw, col.empty_values)
+        if value is None:
             if not col.can_be_empty or col.part_of_id:
                 rejections.append(Rejection(col.source_name, raw, EMPTY_NOT_ALLOWED))
             typed.append(None)
