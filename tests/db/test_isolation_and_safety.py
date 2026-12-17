@@ -61,13 +61,14 @@ def test_another_groups_ids_through_your_own_path_are_404(gv, sr, make_dataset):
     assert gv.post(f"/suggestions/{res['suggestion_id']}/approve", {}).status_code == 404
 
 
-HOSTILE = ["marks; DROP TABLE raw_records", 'Robert"); DROP TABLE suggestions; --', "it's", "a\"b", "Ünïcödé 名前"]
+HOSTILE = ["marks; DROP TABLE raw_records", 'Robert"); DROP TABLE suggestions; --', "it's", "a\"b", "Ünïcödé 名前",
+           "%s", "%(x)s", "a->>'b'"]
 
 
 def test_hostile_column_names_do_no_harm(gv, make_dataset, db):
     rows = [{name: f"v{i}" for name in HOSTILE} | {"Code": f"S{i}"} for i in range(3)]
     ds = make_dataset(GV, rows)
-    meanings = ["remarks", "house", "room", "class_teacher", "other"]
+    meanings = ["remarks", "house", "room", "class_teacher", "other", "subject", "exam", "section"]
     cols = [col("Code", "student_id", pid=True)] + [col(n, m) for n, m in zip(HOSTILE, meanings)]
     res = gv.suggest(ds, cols)
     assert res["decision"] == "approved", res

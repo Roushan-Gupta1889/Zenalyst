@@ -7,11 +7,15 @@ from __future__ import annotations
 
 import json
 import os
+import socket
+import threading
 import time
 import uuid
 
+import httpx
 import psycopg
 import pytest
+import uvicorn
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
@@ -48,6 +52,39 @@ def client(database_url):
     app = create_app(Settings(database_url=database_url, build_workers=2, superseded_grace_seconds=0))
     with TestClient(app) as c:
         yield c
+
+
+@pytest.fixture
+def live_url(database_url):
+    """The service on a real port (uvicorn in a thread), for tests where requests must overlap."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    app = create_app(Settings(database_url=database_url, build_workers=2, superseded_grace_seconds=0))
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.time() + 15
+    while not server.started:
+        assert time.time() < deadline, "server didn't start"
+        time.sleep(0.05)
+    yield f"http://127.0.0.1:{port}"
+    server.should_exit = True
+    thread.join(timeout=15)
+
+
+def live_api(live_url: str, tenant: str) -> httpx.Client:
+    return httpx.Client(base_url=f"{live_url}/v1/tenants/{tenant}", headers={"X-Api-Key": KEYS[tenant]}, timeout=120)
+
+
+def wait_for_job(api: httpx.Client, job_id: str) -> dict:
+    deadline = time.time() + 60
+    while time.time() < deadline:
+        job = api.get(f"/jobs/{job_id}").json()
+        if job["status"] in ("succeeded", "failed"):
+            return job
+        time.sleep(0.05)
+    raise AssertionError("job did not finish")
 
 
 @pytest.fixture
