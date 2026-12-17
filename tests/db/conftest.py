@@ -31,10 +31,11 @@ def database_url() -> str:
         pytest.fail("Set TEST_DATABASE_URL to an empty database the tests may wipe.", pytrace=False)
     if url == os.environ.get("DATABASE_URL"):
         pytest.fail("TEST_DATABASE_URL must not be the service's DATABASE_URL: the tests wipe it.", pytrace=False)
-    with psycopg.connect(url, autocommit=True) as conn:
+    with psycopg.connect(url, autocommit=True) as conn:  # drop only what our migrations create
         conn.execute("DROP SCHEMA IF EXISTS clean CASCADE")
-        conn.execute("DROP SCHEMA public CASCADE")
-        conn.execute("CREATE SCHEMA public")
+        conn.execute("DROP TABLE IF EXISTS activation_history, active_versions, rejected_values, published_builds,"
+                     " build_jobs, dataset_versions, suggestions, raw_records, alembic_version CASCADE")
+        conn.execute("DROP FUNCTION IF EXISTS forbid_version_changes() CASCADE")
     cfg = Config(str(ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(ROOT / "migrations"))
     cfg.set_main_option("sqlalchemy.url", url)
