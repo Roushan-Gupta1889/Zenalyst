@@ -9,8 +9,8 @@ The service implements the spec as given; these are changes I'd propose, not one
    status and final counts. A `rows_processed` field (or `progress` 0–1) would let a dashboard show a bar for long builds.
 3. **Make builds idempotent.** Two identical `POST /builds` start two jobs. An `Idempotency-Key` header, or returning
    the running job for the same version, would stop accidental double builds.
-4. **Make the `approve` body optional.** Approving without changes still needs `{}`; an absent body could mean
-   "approve as is".
+4. **Make the `approve` body optional.** The spec marks it required, but approving without changes is common; the
+   service already treats a missing body as "approve as it is", and the spec should say so.
 5. **Say what happens above `limit` maximum.** I return 422 for `limit > 1000`; clamping to 1000 is the other common
    choice, and the spec should pick one.
 6. **Publish the problem `type` codes.** Clients branch on them (`not_built`, `checks_failed`, `already_approved`,
@@ -22,5 +22,9 @@ The service implements the spec as given; these are changes I'd propose, not one
    `checks` field (rows lost, each total before and after) would let a UI show exactly what would change.
 10. **Define "the one active before it" for rollback.** I treat activations as a stack: rolling back twice goes back
     two activations. The spec could also mean only one step of undo.
-11. **Let a cursor pin its version.** A cursor from the default (active) read pages through whatever is active at
+11. **Say what "active" means before the first activation.** I treat the version readers see by default (the
+    highest built) as active at that moment, so rolling back the first activation returns to it.
+12. **Name the sort order.** "Ordered by source_file" depends on the database locale (`test.csv` vs `Test.csv` vs
+    `test2.csv`); I use byte order so results are the same everywhere.
+13. **Let a cursor pin its version.** A cursor from the default (active) read pages through whatever is active at
     each request; carrying the version in the cursor would keep a multi-page read on one version across a switch.
