@@ -47,8 +47,9 @@ def get_suggestion(suggestion_id: str, tenant: Tenant, db: Db) -> dict:
 
 
 @router.post("/suggestions/{suggestion_id}/approve")
-def approve_suggestion(suggestion_id: str, body: Approval, tenant: Tenant, db: Db) -> dict:
-    return suggestions.approve(db, tenant, suggestion_id, body)
+def approve_suggestion(suggestion_id: str, tenant: Tenant, db: Db, body: Approval | None = None) -> dict:
+    # No body means "approve as it is" (same as {}).
+    return suggestions.approve(db, tenant, suggestion_id, body or Approval())
 
 
 # --------------------------------------------------------------------------- versions
