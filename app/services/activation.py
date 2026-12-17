@@ -13,13 +13,29 @@ def _result(dataset: str, version: int) -> dict:
     return {"dataset": dataset, "active_version": version}
 
 
+def _pin_what_readers_see(conn, tenant: str, dataset: str) -> activations.Active | None:
+    """Before the first activation, readers get the highest built version. Make that version
+    the active one, so building the new version can't move readers, a refused activation leaves
+    them where they were, and a rollback has somewhere to go back to."""
+    current = builds.latest_built_version(conn, tenant, dataset)
+    if current is None:
+        return None
+    job_id = published_job(conn, tenant, dataset, current)
+    name = view_name(tenant, dataset)
+    clean_tables.point_view(conn, name, job_id, current)
+    activations.set_active(conn, tenant, dataset, current, job_id, name)
+    activations.record(conn, tenant, dataset, "activate", current, None, job_id)
+    return activations.Active(current, job_id, name)
+
+
 def activate(db: Database, tenant: str, dataset: str, version: int, grace_seconds: int) -> dict:
     with db.transaction() as conn:
         require_version(conn, tenant, dataset, version)
-        active = activations.get(conn, tenant, dataset)
+        activations.lock(conn, tenant, dataset)
+        active = activations.get(conn, tenant, dataset, for_update=True) or _pin_what_readers_see(conn, tenant, dataset)
         built = builds.published_job(conn, tenant, dataset, version)
     if active is not None and active.version == version:
-        return _result(dataset, version)  # already active: nothing to do
+        return _result(dataset, version)  # already what readers see: nothing to do
     if built is None:
         build_now(db, tenant, dataset, version, grace_seconds)  # readers stay on the active version
 
