@@ -16,6 +16,7 @@ from app.ids import is_id
 
 PG_TYPES = {"text": "text", "integer": "numeric", "decimal": "numeric", "date": "date", "boolean": "boolean"}
 DUPLICATE_ID_REJECTION = '[{"column": null, "value": null, "reason": "duplicate_id"}]'
+ROW_ORDER = 'source_file COLLATE "C", source_row, raw_id'  # the brief's row order, the same on any locale
 _VIEW_NAME = re.compile(r"a_[0-9a-f]{40}")
 
 
@@ -52,10 +53,11 @@ def finish_build(conn: Connection, job_id: str, columns: Sequence[Column]) -> tu
     """Turn the staging rows into the clean table and rejected values.
     Returns (rows received, rows loaded, rows rejected)."""
     # Among rows with no bad value, a repeated ID is rejected; the lowest source_file,
-    # source_row keeps it.
+    # source_row keeps it. Names sort by byte order (COLLATE "C") so "lowest" is the same on
+    # every database, whatever its locale.
     conn.execute(
         "UPDATE build_staging s SET rejections = %s::jsonb FROM ("
-        "  SELECT raw_id, row_number() OVER (PARTITION BY id_key ORDER BY source_file, source_row, raw_id) AS n"
+        "  SELECT raw_id, row_number() OVER (PARTITION BY id_key ORDER BY " + ROW_ORDER + ") AS n"
         "  FROM build_staging WHERE rejections IS NULL AND id_key IS NOT NULL"
         ") ranked WHERE s.raw_id = ranked.raw_id AND ranked.n > 1",
         (DUPLICATE_ID_REJECTION,),
@@ -67,13 +69,14 @@ def finish_build(conn: Connection, job_id: str, columns: Sequence[Column]) -> tu
     ).format(table=table, typed=_typed_columns(columns)))
     loaded = conn.execute(sql.SQL(
         "INSERT INTO {table} (seq, raw_id, source_file, source_row, {names})"
-        " SELECT row_number() OVER (ORDER BY source_file, source_row, raw_id), raw_id, source_file, source_row, {names}"
+        " SELECT row_number() OVER (ORDER BY " + ROW_ORDER + "), raw_id, source_file, source_row, {names}"
         " FROM build_staging WHERE rejections IS NULL"
     ).format(table=table, names=names)).rowcount
     conn.execute(sql.SQL("ALTER TABLE {table} ADD PRIMARY KEY (seq)").format(table=table))
     conn.execute(
         "INSERT INTO rejected_values (job_id, seq, source_file, source_row, column_name, value, reason)"
-        " SELECT %s, row_number() OVER (ORDER BY s.source_file, s.source_row, s.raw_id, e.item ->> 'column' NULLS LAST),"
+        " SELECT %s, row_number() OVER (ORDER BY s.source_file COLLATE \"C\", s.source_row, s.raw_id,"
+        "                                  e.item ->> 'column' COLLATE \"C\" NULLS LAST),"
         "        s.source_file, s.source_row, e.item ->> 'column', e.item ->> 'value', e.item ->> 'reason'"
         " FROM build_staging s CROSS JOIN LATERAL jsonb_array_elements(s.rejections) AS e(item)"
         " WHERE s.rejections IS NOT NULL",

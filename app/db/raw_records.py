@@ -27,7 +27,7 @@ def load_table(conn: Connection, tenant: str, dataset: str, names: Sequence[str]
     """The dataset's values for `names`, column by column, in (source_file, source_row) order."""
     query = sql.SQL(
         "SELECT source_file, source_row, {values} FROM raw_records"
-        " WHERE tenant_id = %s AND dataset = %s ORDER BY source_file, source_row, id"
+        " WHERE tenant_id = %s AND dataset = %s ORDER BY source_file COLLATE \"C\", source_row, id"
     ).format(values=_values(names))
     with conn.cursor(row_factory=tuple_row) as cur:
         records = cur.execute(query, [*names, tenant, dataset]).fetchall()
